@@ -1,0 +1,4 @@
+ALTER TABLE books
+    ADD COLUMN IF NOT EXISTS cover_url TEXT NOT NULL DEFAULT '' CHECK (char_length(cover_url) <= 500),
+    ADD COLUMN IF NOT EXISTS rating INTEGER NOT NULL DEFAULT 0 CHECK (rating BETWEEN 0 AND 5),
+    ADD COLUMN IF NOT EXISTS genre TEXT NOT NULL DEFAULT '' CHECK (char_length(genre) <= 60);

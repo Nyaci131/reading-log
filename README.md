@@ -1,11 +1,22 @@
 # Журнал чтения книг (`reading-log`)
 
-Мини-приложение для учёта книг, прогресса чтения (прочитанных страниц), статуса (`planned`, `reading`, `finished`) и заметок.
+Мини-приложение для учёта книг, прогресса чтения (прочитанных страниц), обложек, оценок, жанров и заметок.
+
+## Возможности
+- **Карточки книг с обложками**: поддержка `http(s)`-ссылок, 4 встроенные SVG-обложки (`/covers/*.svg`) и автоматическая генерация монограммного фолбэка.
+- **Полный CRUD**: создание, просмотр списка и карточки, редактирование и **удаление книги** (`POST /books/{id}/delete`, `DELETE /api/books/{id}`).
+- **Демо-режим**: кнопка **«Загрузить демо-полку»** (`POST /demo/seed`, `POST /api/demo/seed`) или переменная окружения `DEMO_SEED=true` для автозаполнения пустой полки 5 книгами.
+- **Полезные дополнения**:
+  - панель статистики чтения (всего книг, в процессе, прочитано страниц, средняя оценка);
+  - поиск по названию/автору/жанру/заметке (`?q=...`), фильтрация по статусу и сортировка (`?sort=updated|progress|rating|title`);
+  - быстрые кнопки прогресса на карточке (`+10 стр.`, `+25 стр.`, `Завершить`);
+  - оценка от 1 до 5 звёзд и жанр книги;
+  - экспорт всей полки в JSON (`GET /api/books/export`).
 
 ## Стек
 - **Backend & UI**: Go 1.25 (`net/http`, `html/template`, `embed`)
 - **База данных**: PostgreSQL + `github.com/jackc/pgx/v5/stdlib` (`database/sql`)
-- **Миграции**: встроенные SQL-скрипты в `migrations/` (применяются автоматически при старте с `DATABASE_URL` или вручную флагом `-migrate-only`)
+- **Миграции**: встроенные SQL-скрипты в `migrations/` (`001_init.sql`, `002_add_book_details.sql`)
 - **Тесты**: `testing` + `net/http/httptest`
 - **Ограничение доступа**: встроенный опциональный HTTP Basic Auth (`BASIC_AUTH_USER`, `BASIC_AUTH_PASS`)
 
@@ -13,6 +24,7 @@
 
 ### Вариант 1: локально без БД (in-memory)
 ```powershell
+$env:DEMO_SEED="true"
 go run ./cmd/server
 ```
 Приложение будет доступно по адресу `http://localhost:8080`.
@@ -29,7 +41,7 @@ go run ./cmd/server
 
 ## Запуск автотестов
 
-### Юнит- и HTTP-тесты (UI, API, валидация, Basic Auth)
+### Юнит- и HTTP-тесты (UI, API, валидация, удаление, демо, Basic Auth)
 ```powershell
 go test -v ./...
 ```
@@ -40,45 +52,21 @@ $env:TEST_DATABASE_URL="postgres://reading_app:REPLACE_PASSWORD@localhost:5432/r
 go test -v ./internal/store -run TestPostgresPersistenceAcrossRestart
 ```
 
-## Приёмочные HTTP-сценарии (curl)
-
-1. **Создание записи**:
-```powershell
-curl.exe -i -X POST http://localhost:8080/api/books `
-  -H "Content-Type: application/json" `
-  -d '{"title":"Designing Data-Intensive Applications","author":"Martin Kleppmann","total_pages":616,"current_page":45,"status":"reading","note":"Глава 2"}'
-```
-2. **Просмотр списка и фильтрация**:
-```powershell
-curl.exe -s "http://localhost:8080/api/books?status=reading"
-```
-3. **Просмотр карточки по ID**:
-```powershell
-curl.exe -s http://localhost:8080/api/books/1
-```
-4. **Изменение записи**:
-```powershell
-curl.exe -s -X PATCH http://localhost:8080/api/books/1 `
-  -H "Content-Type: application/json" `
-  -d '{"current_page":120,"note":"Дочитал главу 3"}'
-```
-5. **Ошибка ввода (`current_page > total_pages` -> HTTP 400)**:
-```powershell
-curl.exe -i -X POST http://localhost:8080/api/books `
-  -H "Content-Type: application/json" `
-  -d '{"title":"Test","author":"Author","total_pages":100,"current_page":150}'
-```
+## Основные HTTP-эндпоинты
+- `GET /` — полка книг, статистика, фильтры, поиск (`?q=`), сортировка (`?sort=`)
+- `POST /books` — создание книги
+- `GET /books/{id}` — страница книги и форма редактирования
+- `POST /books/{id}/update` — обновление книги
+- `POST /books/{id}/progress` — быстрое обновление прогресса (`delta` / `action=finish`)
+- `POST /books/{id}/delete` — удаление книги
+- `POST /demo/seed` — загрузка 5 демо-книг
+- `GET /healthz` — проверка состояния сервиса и хранилища
+- `GET /api/books`, `POST /api/books`, `GET /api/books/{id}`, `PATCH /api/books/{id}`, `DELETE /api/books/{id}`
+- `GET /api/books/export` — скачать библиотеку в формате JSON
+- `POST /api/demo/seed` — загрузить демо-книги через API
 
 ## Подключение Read-Only MCP в Cursor
-Подробная инструкция по созданию read-only пользователя PostgreSQL (`reading_mcp_ro`), настройке `.cursor/mcp.json` и сверке записи по `id` вынесена в [`docs/MCP_SETUP.md`](docs/MCP_SETUP.md).
+Инструкция по созданию read-only пользователя PostgreSQL (`reading_mcp_ro`), настройке `.cursor/mcp.json` и сверке записи по `id` вынесена в [`docs/MCP_SETUP.md`](docs/MCP_SETUP.md).
 
-## Публикация в GitHub и деплой на хостинг
-1. Перед `git push` проверьте отсутствие секретов в рабочем каталоге и истории:
-   - `.env` и `.cursor/mcp.json` не отслеживаются Git (`.gitignore`).
-   - В репозитории нет реальных паролей, токенов или DSN (только плейсхолдеры `CHANGE_ME` / `REPLACE_PASSWORD`).
-2. Для деплоя на Render (пошаговая инструкция — [`docs/RENDER_DEPLOY.md`](docs/RENDER_DEPLOY.md)):
-   - Используйте `Dockerfile` и `render.yaml` (Render Blueprint автоматически создаёт Web Service + бесплатную PostgreSQL БД).
-   - Подключите управляемую учебную PostgreSQL БД через переменную `DATABASE_URL`.
-   - Задайте `BASIC_AUTH_USER` и `BASIC_AUTH_PASS` (или ограничьте доступ средствами хостинга/IP allowlist), чтобы закрыть неавторизованный доступ к UI и `/api/*` (эндпоинт `/healthz` остаётся открытым для health-check).
-   - Для проверки защищённого приложения используйте:
-     `curl.exe -u "<USER>:<PASS>" https://<APP_HOST>/api/books`
+## Публикация в GitHub и деплой на Render
+Пошаговая инструкция по публикации в GitHub и деплою через `render.yaml` / `Dockerfile` вынесена в [`docs/RENDER_DEPLOY.md`](docs/RENDER_DEPLOY.md).

@@ -6,91 +6,198 @@
   <title>{{.Book.Title}} — Журнал чтения книг</title>
   <style>
     :root {
-      --bg: #f6f7fb;
-      --card: #ffffff;
-      --text: #1b2230;
-      --muted: #5d677a;
-      --border: #dfe4ee;
-      --accent: #2c5ef0;
-      --accent-hover: #2149c2;
-      --danger-bg: #fdecec;
-      --danger-text: #a12020;
-      --ok-bg: #e7f6ec;
-      --ok-text: #1b6b37;
+      --bg: #f4f5f8;
+      --surface: #ffffff;
+      --surface-soft: #f8f9fc;
+      --text: #111827;
+      --muted: #5b6476;
+      --border: #e2e6ef;
+      --accent: #3b5bdb;
+      --accent-hover: #2f49b8;
+      --danger: #c92a2a;
+      --danger-soft: #fff5f5;
+      --danger-border: #ffc9c9;
+      --ok: #1b6b37;
+      --ok-soft: #ebfbee;
+      --ok-border: #b2f2bb;
+      --gold: #d97706;
     }
     * { box-sizing: border-box; }
     body {
       margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: var(--bg);
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(circle at top right, #eef2ff 0%, #f4f5f8 45%, #f4f5f8 100%);
       color: var(--text);
       line-height: 1.5;
+      min-height: 100vh;
     }
     .container {
-      max-width: 680px;
+      max-width: 840px;
       margin: 0 auto;
-      padding: 24px 16px 48px;
+      padding: 28px 20px 56px;
     }
     .back-link {
-      display: inline-block;
-      margin-bottom: 16px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 18px;
       color: var(--accent);
       text-decoration: none;
       font-weight: 600;
     }
     .card {
-      background: var(--card);
+      background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 20px;
-      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.03);
+      border-radius: 18px;
+      padding: 24px;
+      box-shadow: 0 10px 28px rgba(15, 23, 42, 0.06);
     }
-    h1 { margin: 0 0 4px; font-size: 1.5rem; }
-    .meta { color: var(--muted); font-size: 0.9rem; margin-bottom: 18px; }
+    .hero {
+      display: grid;
+      grid-template-columns: 140px 1fr;
+      gap: 22px;
+      margin-bottom: 22px;
+      padding-bottom: 20px;
+      border-bottom: 1px solid var(--border);
+    }
+    @media (max-width: 580px) {
+      .hero { grid-template-columns: 1fr; }
+    }
+    .cover-box {
+      width: 140px;
+      height: 200px;
+      border-radius: 12px;
+      overflow: hidden;
+      border: 1px solid rgba(15, 23, 42, 0.08);
+      background: #e9ecef;
+    }
+    .cover-img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .cover-fallback {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #fff;
+      font-weight: 800;
+      font-size: 2rem;
+    }
+    .accent-0 { background: linear-gradient(135deg, #3b5bdb 0%, #5f3dc4 100%); }
+    .accent-1 { background: linear-gradient(135deg, #0ca678 0%, #099268 100%); }
+    .accent-2 { background: linear-gradient(135deg, #d9480f 0%, #e8590c 100%); }
+    .accent-3 { background: linear-gradient(135deg, #9c36b5 0%, #6741d9 100%); }
+    .accent-4 { background: linear-gradient(135deg, #1864ab 0%, #1098ad 100%); }
+    .accent-5 { background: linear-gradient(135deg, #a61e4d 0%, #d6336c 100%); }
+
+    h1 { margin: 0 0 6px; font-size: 1.65rem; letter-spacing: -0.02em; }
+    .meta { color: var(--muted); font-size: 0.9rem; margin-bottom: 10px; }
+    .stars { color: var(--gold); font-size: 1rem; margin-bottom: 10px; }
+    .progress-bar {
+      height: 10px;
+      background: #edf0f7;
+      border-radius: 999px;
+      overflow: hidden;
+      margin-top: 6px;
+    }
+    .progress-fill {
+      height: 100%;
+      background: linear-gradient(90deg, #3b5bdb 0%, #5c7cfa 100%);
+    }
+
     label {
       display: block;
-      font-size: 0.875rem;
+      font-size: 0.85rem;
       font-weight: 600;
-      margin-bottom: 4px;
+      margin-bottom: 5px;
     }
     input, select, textarea {
       width: 100%;
-      padding: 8px 10px;
+      padding: 9px 11px;
       border: 1px solid var(--border);
-      border-radius: 8px;
+      border-radius: 10px;
       font: inherit;
-      margin-bottom: 12px;
+      margin-bottom: 13px;
       background: #fff;
+    }
+    input:focus, select:focus, textarea:focus {
+      outline: none;
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(59, 91, 219, 0.12);
     }
     .row-2 {
       display: grid;
       grid-template-columns: 1fr 1fr;
-      gap: 10px;
+      gap: 12px;
     }
-    button {
+    .cover-presets {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin: -4px 0 14px;
+    }
+    .preset-chip {
+      border: 1px solid var(--border);
+      background: var(--surface-soft);
+      color: var(--muted);
+      border-radius: 999px;
+      padding: 4px 10px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .preset-chip:hover { border-color: var(--accent); color: var(--accent); }
+
+    .actions-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-top: 8px;
+    }
+    .btn-primary {
       background: var(--accent);
       color: #fff;
       border: none;
-      padding: 10px 16px;
-      border-radius: 8px;
+      padding: 11px 20px;
+      border-radius: 10px;
       font: inherit;
       font-weight: 600;
       cursor: pointer;
     }
-    button:hover { background: var(--accent-hover); }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-danger {
+      background: var(--danger-soft);
+      color: var(--danger);
+      border: 1px solid var(--danger-border);
+      padding: 10px 16px;
+      border-radius: 10px;
+      font: inherit;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-danger:hover { background: #ffe3e3; }
+
     .alert-error {
-      background: var(--danger-bg);
-      color: var(--danger-text);
+      background: var(--danger-soft);
+      border: 1px solid var(--danger-border);
+      color: var(--danger);
       padding: 10px 12px;
-      border-radius: 8px;
+      border-radius: 10px;
       margin-bottom: 14px;
       font-size: 0.9rem;
     }
     .alert-ok {
-      background: var(--ok-bg);
-      color: var(--ok-text);
+      background: var(--ok-soft);
+      border: 1px solid var(--ok-border);
+      color: var(--ok);
       padding: 10px 12px;
-      border-radius: 8px;
+      border-radius: 10px;
       margin-bottom: 14px;
       font-size: 0.9rem;
     }
@@ -100,11 +207,34 @@
   <div class="container">
     <a class="back-link" href="/">← К списку книг</a>
     <div class="card">
-      <h1>{{.Book.Title}}</h1>
-      <div class="meta">
-        Автор: {{.Book.Author}} · ID #{{.Book.ID}} ·
-        Прогресс: {{.Book.CurrentPage}} / {{.Book.TotalPages}} ({{.Book.ProgressPercent}}%) ·
-        Обновлено: {{.Book.UpdatedAt.Format "2006-01-02 15:04:05"}} UTC
+      <div class="hero">
+        <div class="cover-box">
+          {{if .Book.CoverURL}}
+            <img id="cover-preview-img" class="cover-img" src="{{.Book.CoverURL}}" alt="Обложка: {{.Book.Title}}" onerror="this.style.display='none';document.getElementById('cover-preview-fallback').style.display='flex';">
+            <div id="cover-preview-fallback" class="cover-fallback accent-{{.Book.AccentIndex}}" style="display:none;">{{.Book.Initials}}</div>
+          {{else}}
+            <img id="cover-preview-img" class="cover-img" src="" alt="" style="display:none;">
+            <div id="cover-preview-fallback" class="cover-fallback accent-{{.Book.AccentIndex}}">{{.Book.Initials}}</div>
+          {{end}}
+        </div>
+
+        <div>
+          <h1>{{.Book.Title}}</h1>
+          <div class="meta">
+            Автор: {{.Book.Author}} · ID #{{.Book.ID}}{{if .Book.Genre}} · Жанр: {{.Book.Genre}}{{end}}
+          </div>
+          {{if gt .Book.Rating 0}}
+            <div class="stars">{{stars .Book.Rating}} ({{.Book.Rating}}/5)</div>
+          {{end}}
+          <div class="meta">
+            Статус: <strong>{{statusLabel .Book.Status}}</strong> ·
+            Прогресс: {{.Book.CurrentPage}} / {{.Book.TotalPages}} стр. ({{.Book.ProgressPercent}}%) ·
+            Обновлено: {{.Book.UpdatedAt.Format "2006-01-02 15:04:05"}} UTC
+          </div>
+          <div class="progress-bar">
+            <div class="progress-fill" style="width: {{.Book.ProgressPercent}}%;"></div>
+          </div>
+        </div>
       </div>
 
       {{if .Error}}
@@ -118,8 +248,16 @@
         <label for="title">Название *</label>
         <input id="title" name="title" type="text" required maxlength="200" value="{{.Book.Title}}">
 
-        <label for="author">Автор *</label>
-        <input id="author" name="author" type="text" required maxlength="120" value="{{.Book.Author}}">
+        <div class="row-2">
+          <div>
+            <label for="author">Автор *</label>
+            <input id="author" name="author" type="text" required maxlength="120" value="{{.Book.Author}}">
+          </div>
+          <div>
+            <label for="genre">Жанр / тема</label>
+            <input id="genre" name="genre" type="text" maxlength="60" value="{{.Book.Genre}}">
+          </div>
+        </div>
 
         <div class="row-2">
           <div>
@@ -132,19 +270,71 @@
           </div>
         </div>
 
-        <label for="status">Статус</label>
-        <select id="status" name="status">
-          <option value="planned" {{if eq .Book.Status "planned"}}selected{{end}}>В планах (planned)</option>
-          <option value="reading" {{if eq .Book.Status "reading"}}selected{{end}}>Читаю (reading)</option>
-          <option value="finished" {{if eq .Book.Status "finished"}}selected{{end}}>Прочитано (finished)</option>
-        </select>
+        <div class="row-2">
+          <div>
+            <label for="status">Статус</label>
+            <select id="status" name="status">
+              <option value="planned" {{if eq .Book.Status "planned"}}selected{{end}}>В планах (planned)</option>
+              <option value="reading" {{if eq .Book.Status "reading"}}selected{{end}}>Читаю (reading)</option>
+              <option value="finished" {{if eq .Book.Status "finished"}}selected{{end}}>Прочитано (finished)</option>
+            </select>
+          </div>
+          <div>
+            <label for="rating">Оценка (0–5)</label>
+            <select id="rating" name="rating">
+              <option value="0" {{if eq .Book.Rating 0}}selected{{end}}>Без оценки</option>
+              <option value="5" {{if eq .Book.Rating 5}}selected{{end}}>★★★★★ (5)</option>
+              <option value="4" {{if eq .Book.Rating 4}}selected{{end}}>★★★★☆ (4)</option>
+              <option value="3" {{if eq .Book.Rating 3}}selected{{end}}>★★★☆☆ (3)</option>
+              <option value="2" {{if eq .Book.Rating 2}}selected{{end}}>★★☆☆☆ (2)</option>
+              <option value="1" {{if eq .Book.Rating 1}}selected{{end}}>★☆☆☆☆ (1)</option>
+            </select>
+          </div>
+        </div>
+
+        <label for="cover_url">Обложка (URL или встроенная тема)</label>
+        <input id="cover_url" name="cover_url" type="text" maxlength="500" value="{{.Book.CoverURL}}" oninput="previewCover(this.value)">
+        <div class="cover-presets">
+          <button type="button" class="preset-chip" onclick="previewCover('/covers/architecture.svg')">Архитектура</button>
+          <button type="button" class="preset-chip" onclick="previewCover('/covers/cosmos.svg')">Космос</button>
+          <button type="button" class="preset-chip" onclick="previewCover('/covers/craft.svg')">Код</button>
+          <button type="button" class="preset-chip" onclick="previewCover('/covers/classic.svg')">Классика</button>
+          <button type="button" class="preset-chip" onclick="previewCover('')">Без обложки</button>
+        </div>
 
         <label for="note">Заметка</label>
         <textarea id="note" name="note" rows="4" maxlength="2000">{{.Book.Note}}</textarea>
 
-        <button type="submit">Обновить запись</button>
+        <div class="actions-row">
+          <button type="submit" class="btn-primary">Обновить запись</button>
+        </div>
       </form>
+
+      <div class="actions-row" style="margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border);">
+        <span style="color: var(--muted); font-size: 0.85rem;">Удаление безвозвратно уберёт запись из журнала.</span>
+        <form method="POST" action="/books/{{.Book.ID}}/delete" onsubmit="return confirm('Удалить книгу «{{.Book.Title}}»?');">
+          <button type="submit" class="btn-danger">Удалить книгу</button>
+        </form>
+      </div>
     </div>
   </div>
+
+  <script>
+    function previewCover(val) {
+      var input = document.getElementById('cover_url');
+      var img = document.getElementById('cover-preview-img');
+      var fb = document.getElementById('cover-preview-fallback');
+      if (input) input.value = val;
+      if (!img || !fb) return;
+      if (val && val.trim() !== '') {
+        img.src = val.trim();
+        img.style.display = 'block';
+        fb.style.display = 'none';
+      } else {
+        img.style.display = 'none';
+        fb.style.display = 'flex';
+      }
+    }
+  </script>
 </body>
 </html>

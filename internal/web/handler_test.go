@@ -24,11 +24,11 @@ func newTestRouter(t *testing.T, cfg web.Config) http.Handler {
 	return h.Router(cfg)
 }
 
-func TestAPIScenarios_CreateListGetUpdate(t *testing.T) {
+func TestAPIScenarios_CreateListGetUpdateDelete(t *testing.T) {
 	router := newTestRouter(t, web.Config{})
 
-	// 1. Create a book via API
-	createBody := `{"title":"Designing Data-Intensive Applications","author":"Martin Kleppmann","total_pages":616,"current_page":45,"status":"reading","note":"Chapter 2"}`
+	// 1. Create a book via API with cover, rating, genre
+	createBody := `{"title":"Designing Data-Intensive Applications","author":"Martin Kleppmann","total_pages":616,"current_page":45,"status":"reading","note":"Chapter 2","cover_url":"/covers/architecture.svg","rating":5,"genre":"Архитектура"}`
 	req := httptest.NewRequest(http.MethodPost, "/api/books", strings.NewReader(createBody))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
@@ -42,12 +42,12 @@ func TestAPIScenarios_CreateListGetUpdate(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
 		t.Fatalf("unmarshal created: %v", err)
 	}
-	if created.ID != 1 || created.Title != "Designing Data-Intensive Applications" {
+	if created.ID != 1 || created.CoverURL != "/covers/architecture.svg" || created.Rating != 5 || created.Genre != "Архитектура" {
 		t.Fatalf("unexpected created book: %+v", created)
 	}
 
-	// 2. List with matching and non-matching status filter
-	reqList := httptest.NewRequest(http.MethodGet, "/api/books?status=reading", nil)
+	// 2. List with status + search query + sort
+	reqList := httptest.NewRequest(http.MethodGet, "/api/books?status=reading&q=Kleppmann&sort=rating", nil)
 	recList := httptest.NewRecorder()
 	router.ServeHTTP(recList, reqList)
 	if recList.Code != http.StatusOK {
@@ -58,7 +58,7 @@ func TestAPIScenarios_CreateListGetUpdate(t *testing.T) {
 		t.Fatalf("unmarshal list: %v", err)
 	}
 	if len(listed) != 1 || listed[0].ID != created.ID {
-		t.Fatalf("expected 1 book in reading filter, got %+v", listed)
+		t.Fatalf("expected 1 book in filtered list, got %+v", listed)
 	}
 
 	// 3. Get by ID
@@ -85,6 +85,29 @@ func TestAPIScenarios_CreateListGetUpdate(t *testing.T) {
 	}
 	if updated.CurrentPage != 616 || updated.Status != book.StatusFinished || updated.Note != "Completed!" {
 		t.Fatalf("unexpected updated state: %+v", updated)
+	}
+
+	// 5. Export JSON
+	reqExp := httptest.NewRequest(http.MethodGet, "/api/books/export", nil)
+	recExp := httptest.NewRecorder()
+	router.ServeHTTP(recExp, reqExp)
+	if recExp.Code != http.StatusOK || !strings.Contains(recExp.Header().Get("Content-Disposition"), "reading-log-export.json") {
+		t.Fatalf("unexpected export response: %d %q", recExp.Code, recExp.Header().Get("Content-Disposition"))
+	}
+
+	// 6. Delete via API
+	reqDel := httptest.NewRequest(http.MethodDelete, "/api/books/1", nil)
+	recDel := httptest.NewRecorder()
+	router.ServeHTTP(recDel, reqDel)
+	if recDel.Code != http.StatusNoContent {
+		t.Fatalf("expected 204 on delete, got %d", recDel.Code)
+	}
+
+	reqGetDeleted := httptest.NewRequest(http.MethodGet, "/api/books/1", nil)
+	recGetDeleted := httptest.NewRecorder()
+	router.ServeHTTP(recGetDeleted, reqGetDeleted)
+	if recGetDeleted.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 after delete, got %d", recGetDeleted.Code)
 	}
 }
 
@@ -113,6 +136,20 @@ func TestAPIValidationAndNotFoundErrors(t *testing.T) {
 			want:   http.StatusBadRequest,
 		},
 		{
+			name:   "invalid cover_url scheme",
+			method: http.MethodPost,
+			path:   "/api/books",
+			body:   `{"title":"Book","author":"Author","total_pages":100,"cover_url":"javascript:alert(1)"}`,
+			want:   http.StatusBadRequest,
+		},
+		{
+			name:   "invalid rating",
+			method: http.MethodPost,
+			path:   "/api/books",
+			body:   `{"title":"Book","author":"Author","total_pages":100,"rating":9}`,
+			want:   http.StatusBadRequest,
+		},
+		{
 			name:   "unknown json field",
 			method: http.MethodPost,
 			path:   "/api/books",
@@ -123,6 +160,12 @@ func TestAPIValidationAndNotFoundErrors(t *testing.T) {
 			name:   "invalid status filter",
 			method: http.MethodGet,
 			path:   "/api/books?status=unknown",
+			want:   http.StatusBadRequest,
+		},
+		{
+			name:   "invalid sort key",
+			method: http.MethodGet,
+			path:   "/api/books?sort=random",
 			want:   http.StatusBadRequest,
 		},
 		{
@@ -144,6 +187,12 @@ func TestAPIValidationAndNotFoundErrors(t *testing.T) {
 			body:   `{"current_page":10}`,
 			want:   http.StatusNotFound,
 		},
+		{
+			name:   "delete missing book",
+			method: http.MethodDelete,
+			path:   "/api/books/999",
+			want:   http.StatusNotFound,
+		},
 	}
 
 	for _, tc := range cases {
@@ -161,8 +210,32 @@ func TestAPIValidationAndNotFoundErrors(t *testing.T) {
 	}
 }
 
-func TestUIFlows_CreateViewUpdateAndValidation(t *testing.T) {
+func TestUIFlows_CreateProgressUpdateDeleteAndDemo(t *testing.T) {
 	router := newTestRouter(t, web.Config{})
+
+	// Built-in SVG cover asset is served
+	reqCover := httptest.NewRequest(http.MethodGet, "/covers/architecture.svg", nil)
+	recCover := httptest.NewRecorder()
+	router.ServeHTTP(recCover, reqCover)
+	if recCover.Code != http.StatusOK || !strings.Contains(recCover.Body.String(), "<svg") {
+		t.Fatalf("expected SVG cover asset, got %d", recCover.Code)
+	}
+
+	// Demo seed endpoint seeds 5 books and redirects
+	reqDemo := httptest.NewRequest(http.MethodPost, "/demo/seed", nil)
+	recDemo := httptest.NewRecorder()
+	router.ServeHTTP(recDemo, reqDemo)
+	if recDemo.Code != http.StatusSeeOther || recDemo.Header().Get("Location") != "/?notice=demo" {
+		t.Fatalf("expected redirect to /?notice=demo, got %d %q", recDemo.Code, recDemo.Header().Get("Location"))
+	}
+
+	// Second demo seed is idempotent
+	reqDemo2 := httptest.NewRequest(http.MethodPost, "/demo/seed", nil)
+	recDemo2 := httptest.NewRecorder()
+	router.ServeHTTP(recDemo2, reqDemo2)
+	if recDemo2.Code != http.StatusSeeOther || recDemo2.Header().Get("Location") != "/?notice=demo_exists" {
+		t.Fatalf("expected redirect to /?notice=demo_exists, got %d %q", recDemo2.Code, recDemo2.Header().Get("Location"))
+	}
 
 	// Invalid form submission returns 400 with error message
 	badForm := url.Values{
@@ -176,61 +249,62 @@ func TestUIFlows_CreateViewUpdateAndValidation(t *testing.T) {
 	reqBad.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	recBad := httptest.NewRecorder()
 	router.ServeHTTP(recBad, reqBad)
-	if recBad.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 for invalid form, got %d", recBad.Code)
-	}
-	if !strings.Contains(recBad.Body.String(), "current_page cannot exceed total_pages") {
-		t.Fatalf("expected validation error message in HTML response")
+	if recBad.Code != http.StatusBadRequest || !strings.Contains(recBad.Body.String(), "current_page cannot exceed total_pages") {
+		t.Fatalf("expected 400 with validation error, got %d", recBad.Code)
 	}
 
-	// Valid form creation redirects to /books/1
+	// Valid form creation redirects to /books/6 (after 5 demo books)
 	goodForm := url.Values{
 		"title":        {"Clean Architecture"},
 		"author":       {"Robert Martin"},
 		"total_pages":  {"432"},
 		"current_page": {"10"},
 		"status":       {"reading"},
+		"genre":        {"Архитектура"},
+		"rating":       {"5"},
+		"cover_url":    {"/covers/craft.svg"},
 		"note":         {"Intro"},
 	}
 	reqCreate := httptest.NewRequest(http.MethodPost, "/books", strings.NewReader(goodForm.Encode()))
 	reqCreate.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	recCreate := httptest.NewRecorder()
 	router.ServeHTTP(recCreate, reqCreate)
-	if recCreate.Code != http.StatusSeeOther || recCreate.Header().Get("Location") != "/books/1" {
-		t.Fatalf("expected redirect to /books/1, got %d %q", recCreate.Code, recCreate.Header().Get("Location"))
+	if recCreate.Code != http.StatusSeeOther || recCreate.Header().Get("Location") != "/books/6" {
+		t.Fatalf("expected redirect to /books/6, got %d %q", recCreate.Code, recCreate.Header().Get("Location"))
 	}
 
-	// Detail page renders the book
-	reqDetail := httptest.NewRequest(http.MethodGet, "/books/1", nil)
+	// Quick +10 pages action updates page count
+	progForm := url.Values{"delta": {"10"}}
+	reqProg := httptest.NewRequest(http.MethodPost, "/books/6/progress", strings.NewReader(progForm.Encode()))
+	reqProg.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	recProg := httptest.NewRecorder()
+	router.ServeHTTP(recProg, reqProg)
+	if recProg.Code != http.StatusSeeOther {
+		t.Fatalf("expected 303 on quick progress, got %d", recProg.Code)
+	}
+
+	// Detail page renders the book with updated progress (20 / 432)
+	reqDetail := httptest.NewRequest(http.MethodGet, "/books/6", nil)
 	recDetail := httptest.NewRecorder()
 	router.ServeHTTP(recDetail, reqDetail)
-	if recDetail.Code != http.StatusOK || !strings.Contains(recDetail.Body.String(), "Clean Architecture") {
-		t.Fatalf("expected detail page to render book, got %d", recDetail.Code)
+	if recDetail.Code != http.StatusOK || !strings.Contains(recDetail.Body.String(), "20 / 432") {
+		t.Fatalf("expected detail page to render updated progress, got %d", recDetail.Code)
 	}
 
-	// Index page renders the book and supports status filtering
-	reqIndex := httptest.NewRequest(http.MethodGet, "/?status=reading", nil)
+	// Delete form removes the book and redirects
+	reqDel := httptest.NewRequest(http.MethodPost, "/books/6/delete", nil)
+	recDel := httptest.NewRecorder()
+	router.ServeHTTP(recDel, reqDel)
+	if recDel.Code != http.StatusSeeOther || recDel.Header().Get("Location") != "/?notice=deleted" {
+		t.Fatalf("expected redirect to /?notice=deleted, got %d %q", recDel.Code, recDel.Header().Get("Location"))
+	}
+
+	// Index page renders filtered demo books
+	reqIndex := httptest.NewRequest(http.MethodGet, "/?status=reading&q=Kleppmann", nil)
 	recIndex := httptest.NewRecorder()
 	router.ServeHTTP(recIndex, reqIndex)
-	if recIndex.Code != http.StatusOK || !strings.Contains(recIndex.Body.String(), "Clean Architecture") {
-		t.Fatalf("expected index page with status=reading to render book, got %d", recIndex.Code)
-	}
-
-	// Update form modifies book
-	updateForm := url.Values{
-		"title":        {"Clean Architecture"},
-		"author":       {"Robert Martin"},
-		"total_pages":  {"432"},
-		"current_page": {"120"},
-		"status":       {"reading"},
-		"note":         {"Part 3"},
-	}
-	reqUpd := httptest.NewRequest(http.MethodPost, "/books/1/update", strings.NewReader(updateForm.Encode()))
-	reqUpd.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	recUpd := httptest.NewRecorder()
-	router.ServeHTTP(recUpd, reqUpd)
-	if recUpd.Code != http.StatusSeeOther || recUpd.Header().Get("Location") != "/books/1?saved=1" {
-		t.Fatalf("expected redirect to /books/1?saved=1, got %d %q", recUpd.Code, recUpd.Header().Get("Location"))
+	if recIndex.Code != http.StatusOK || !strings.Contains(recIndex.Body.String(), "Designing Data-Intensive Applications") {
+		t.Fatalf("expected index page to render filtered demo book, got %d", recIndex.Code)
 	}
 }
 
@@ -240,7 +314,6 @@ func TestBasicAuthProtection(t *testing.T) {
 		BasicAuthPass: "demo-pass",
 	})
 
-	// /healthz stays accessible for hosting health checks
 	reqHealth := httptest.NewRequest(http.MethodGet, "/healthz", nil)
 	recHealth := httptest.NewRecorder()
 	router.ServeHTTP(recHealth, reqHealth)
@@ -248,7 +321,6 @@ func TestBasicAuthProtection(t *testing.T) {
 		t.Fatalf("expected /healthz to return 200 without auth, got %d", recHealth.Code)
 	}
 
-	// Unauthenticated /api/books is rejected
 	reqUnauth := httptest.NewRequest(http.MethodGet, "/api/books", nil)
 	recUnauth := httptest.NewRecorder()
 	router.ServeHTTP(recUnauth, reqUnauth)
@@ -256,7 +328,6 @@ func TestBasicAuthProtection(t *testing.T) {
 		t.Fatalf("expected 401 without credentials, got %d", recUnauth.Code)
 	}
 
-	// Valid Basic Auth succeeds
 	reqAuth := httptest.NewRequest(http.MethodGet, "/api/books", nil)
 	reqAuth.SetBasicAuth("student", "demo-pass")
 	recAuth := httptest.NewRecorder()

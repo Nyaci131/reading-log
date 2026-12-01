@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -111,27 +112,69 @@ func (p *PostgresStore) Migrate(ctx context.Context) error {
 	return nil
 }
 
-func (p *PostgresStore) List(ctx context.Context, statusFilter string) ([]book.Book, error) {
+const bookSelectCols = `id, title, author, total_pages, current_page, status, note, cover_url, rating, genre, created_at, updated_at`
+
+func scanBook(scanner interface {
+	Scan(dest ...any) error
+}) (book.Book, error) {
+	var b book.Book
+	err := scanner.Scan(
+		&b.ID,
+		&b.Title,
+		&b.Author,
+		&b.TotalPages,
+		&b.CurrentPage,
+		&b.Status,
+		&b.Note,
+		&b.CoverURL,
+		&b.Rating,
+		&b.Genre,
+		&b.CreatedAt,
+		&b.UpdatedAt,
+	)
+	return b, err
+}
+
+func (p *PostgresStore) List(ctx context.Context, query book.ListQuery) ([]book.Book, error) {
+	statusFilter := strings.TrimSpace(query.Status)
 	if statusFilter != "" && !book.IsValidStatus(book.Status(statusFilter)) {
 		return nil, &book.ValidationError{Field: "status", Message: "status filter must be planned, reading, or finished"}
 	}
+	if !book.IsValidSort(query.Sort) {
+		return nil, &book.ValidationError{Field: "sort", Message: "sort must be updated, progress, rating, or title"}
+	}
 
 	var (
-		rows *sql.Rows
-		err  error
+		clauses []string
+		args    []any
 	)
-	if statusFilter == "" {
-		rows, err = p.db.QueryContext(ctx, `
-			SELECT id, title, author, total_pages, current_page, status, note, created_at, updated_at
-			FROM books
-			ORDER BY updated_at DESC, id DESC`)
-	} else {
-		rows, err = p.db.QueryContext(ctx, `
-			SELECT id, title, author, total_pages, current_page, status, note, created_at, updated_at
-			FROM books
-			WHERE status = $1
-			ORDER BY updated_at DESC, id DESC`, statusFilter)
+	if statusFilter != "" {
+		args = append(args, statusFilter)
+		clauses = append(clauses, "status = $"+strconv.Itoa(len(args)))
 	}
+	if needle := strings.TrimSpace(query.Search); needle != "" {
+		args = append(args, "%"+needle+"%")
+		pNum := "$" + strconv.Itoa(len(args))
+		clauses = append(clauses, fmt.Sprintf("(title ILIKE %s OR author ILIKE %s OR genre ILIKE %s OR note ILIKE %s)", pNum, pNum, pNum, pNum))
+	}
+
+	sqlQuery := "SELECT " + bookSelectCols + " FROM books"
+	if len(clauses) > 0 {
+		sqlQuery += " WHERE " + strings.Join(clauses, " AND ")
+	}
+
+	switch query.Sort {
+	case "progress":
+		sqlQuery += " ORDER BY (current_page::float / GREATEST(total_pages, 1)) DESC, updated_at DESC, id DESC"
+	case "rating":
+		sqlQuery += " ORDER BY rating DESC, updated_at DESC, id DESC"
+	case "title":
+		sqlQuery += " ORDER BY LOWER(title) ASC, id DESC"
+	default:
+		sqlQuery += " ORDER BY updated_at DESC, id DESC"
+	}
+
+	rows, err := p.db.QueryContext(ctx, sqlQuery, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list books: %w", err)
 	}
@@ -139,18 +182,8 @@ func (p *PostgresStore) List(ctx context.Context, statusFilter string) ([]book.B
 
 	out := make([]book.Book, 0)
 	for rows.Next() {
-		var b book.Book
-		if err := rows.Scan(
-			&b.ID,
-			&b.Title,
-			&b.Author,
-			&b.TotalPages,
-			&b.CurrentPage,
-			&b.Status,
-			&b.Note,
-			&b.CreatedAt,
-			&b.UpdatedAt,
-		); err != nil {
+		b, err := scanBook(rows)
+		if err != nil {
 			return nil, fmt.Errorf("scan book: %w", err)
 		}
 		out = append(out, b)
@@ -162,21 +195,10 @@ func (p *PostgresStore) List(ctx context.Context, statusFilter string) ([]book.B
 }
 
 func (p *PostgresStore) Get(ctx context.Context, id int64) (book.Book, error) {
-	var b book.Book
-	err := p.db.QueryRowContext(ctx, `
-		SELECT id, title, author, total_pages, current_page, status, note, created_at, updated_at
+	b, err := scanBook(p.db.QueryRowContext(ctx, `
+		SELECT `+bookSelectCols+`
 		FROM books
-		WHERE id = $1`, id).Scan(
-		&b.ID,
-		&b.Title,
-		&b.Author,
-		&b.TotalPages,
-		&b.CurrentPage,
-		&b.Status,
-		&b.Note,
-		&b.CreatedAt,
-		&b.UpdatedAt,
-	)
+		WHERE id = $1`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return book.Book{}, book.ErrNotFound
 	}
@@ -192,28 +214,20 @@ func (p *PostgresStore) Create(ctx context.Context, in book.CreateInput) (book.B
 		return book.Book{}, err
 	}
 
-	var b book.Book
-	err = p.db.QueryRowContext(ctx, `
-		INSERT INTO books (title, author, total_pages, current_page, status, note)
-		VALUES ($1, $2, $3, $4, $5, $6)
-		RETURNING id, title, author, total_pages, current_page, status, note, created_at, updated_at`,
+	b, err := scanBook(p.db.QueryRowContext(ctx, `
+		INSERT INTO books (title, author, total_pages, current_page, status, note, cover_url, rating, genre)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		RETURNING `+bookSelectCols,
 		valid.Title,
 		valid.Author,
 		valid.TotalPages,
 		valid.CurrentPage,
 		string(valid.Status),
 		valid.Note,
-	).Scan(
-		&b.ID,
-		&b.Title,
-		&b.Author,
-		&b.TotalPages,
-		&b.CurrentPage,
-		&b.Status,
-		&b.Note,
-		&b.CreatedAt,
-		&b.UpdatedAt,
-	)
+		valid.CoverURL,
+		valid.Rating,
+		valid.Genre,
+	))
 	if err != nil {
 		return book.Book{}, fmt.Errorf("insert book: %w", err)
 	}
@@ -227,22 +241,11 @@ func (p *PostgresStore) Update(ctx context.Context, id int64, in book.UpdateInpu
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	var existing book.Book
-	err = tx.QueryRowContext(ctx, `
-		SELECT id, title, author, total_pages, current_page, status, note, created_at, updated_at
+	existing, err := scanBook(tx.QueryRowContext(ctx, `
+		SELECT `+bookSelectCols+`
 		FROM books
 		WHERE id = $1
-		FOR UPDATE`, id).Scan(
-		&existing.ID,
-		&existing.Title,
-		&existing.Author,
-		&existing.TotalPages,
-		&existing.CurrentPage,
-		&existing.Status,
-		&existing.Note,
-		&existing.CreatedAt,
-		&existing.UpdatedAt,
-	)
+		FOR UPDATE`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return book.Book{}, book.ErrNotFound
 	}
@@ -255,7 +258,7 @@ func (p *PostgresStore) Update(ctx context.Context, id int64, in book.UpdateInpu
 		return book.Book{}, err
 	}
 
-	err = tx.QueryRowContext(ctx, `
+	saved, err := scanBook(tx.QueryRowContext(ctx, `
 		UPDATE books
 		SET title = $1,
 			author = $2,
@@ -263,27 +266,23 @@ func (p *PostgresStore) Update(ctx context.Context, id int64, in book.UpdateInpu
 			current_page = $4,
 			status = $5,
 			note = $6,
+			cover_url = $7,
+			rating = $8,
+			genre = $9,
 			updated_at = NOW()
-		WHERE id = $7
-		RETURNING id, title, author, total_pages, current_page, status, note, created_at, updated_at`,
+		WHERE id = $10
+		RETURNING `+bookSelectCols,
 		updated.Title,
 		updated.Author,
 		updated.TotalPages,
 		updated.CurrentPage,
 		string(updated.Status),
 		updated.Note,
+		updated.CoverURL,
+		updated.Rating,
+		updated.Genre,
 		id,
-	).Scan(
-		&updated.ID,
-		&updated.Title,
-		&updated.Author,
-		&updated.TotalPages,
-		&updated.CurrentPage,
-		&updated.Status,
-		&updated.Note,
-		&updated.CreatedAt,
-		&updated.UpdatedAt,
-	)
+	))
 	if err != nil {
 		return book.Book{}, fmt.Errorf("update book %d: %w", id, err)
 	}
@@ -291,5 +290,20 @@ func (p *PostgresStore) Update(ctx context.Context, id int64, in book.UpdateInpu
 	if err := tx.Commit(); err != nil {
 		return book.Book{}, fmt.Errorf("commit update %d: %w", id, err)
 	}
-	return updated, nil
+	return saved, nil
+}
+
+func (p *PostgresStore) Delete(ctx context.Context, id int64) error {
+	res, err := p.db.ExecContext(ctx, `DELETE FROM books WHERE id = $1`, id)
+	if err != nil {
+		return fmt.Errorf("delete book %d: %w", id, err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("delete book %d rows affected: %w", id, err)
+	}
+	if affected == 0 {
+		return book.ErrNotFound
+	}
+	return nil
 }

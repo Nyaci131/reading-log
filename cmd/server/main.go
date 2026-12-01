@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"reading-log/internal/book"
 	"reading-log/internal/store"
 	"reading-log/internal/web"
 )
@@ -51,6 +52,19 @@ func main() {
 			log.Fatal("DATABASE_URL is required for -migrate-only")
 		}
 		repo = store.NewMemoryStore()
+	}
+
+	if os.Getenv("DEMO_SEED") == "true" {
+		seedCtx, seedCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		existing, listErr := repo.List(seedCtx, book.ListQuery{})
+		if listErr == nil && len(existing) == 0 {
+			if added, seedErr := store.SeedDemo(seedCtx, repo); seedErr != nil {
+				log.Printf("demo seed skipped due to error: %v", seedErr)
+			} else if len(added) > 0 {
+				log.Printf("seeded %d demo books", len(added))
+			}
+		}
+		seedCancel()
 	}
 
 	handler, err := web.NewHandler(repo)

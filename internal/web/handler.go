@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"html/template"
+	"io/fs"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -14,8 +16,8 @@ import (
 	"reading-log/internal/store"
 )
 
-//go:embed templates/*.html
-var templateFS embed.FS
+//go:embed templates/*.html covers/*.svg
+var assetFS embed.FS
 
 // Config configures optional web server middleware.
 type Config struct {
@@ -23,21 +25,52 @@ type Config struct {
 	BasicAuthPass string
 }
 
-// Handler wires HTTP endpoints (HTML UI and JSON API) to a BookRepository.
+// Handler wires HTTP endpoints (HTML UI, static covers, and JSON API) to a BookRepository.
 type Handler struct {
 	repo      store.BookRepository
 	templates *template.Template
+	coversFS  http.Handler
 }
 
-// NewHandler constructs a Handler and parses embedded HTML templates.
+// NewHandler constructs a Handler and parses embedded HTML templates and cover assets.
 func NewHandler(repo store.BookRepository) (*Handler, error) {
-	tmpl, err := template.ParseFS(templateFS, "templates/*.html")
+	funcMap := template.FuncMap{
+		"statusLabel": func(s book.Status) string {
+			switch s {
+			case book.StatusPlanned:
+				return "В планах"
+			case book.StatusReading:
+				return "Читаю"
+			case book.StatusFinished:
+				return "Прочитано"
+			default:
+				return string(s)
+			}
+		},
+		"stars": func(rating int) string {
+			if rating <= 0 {
+				return ""
+			}
+			if rating > 5 {
+				rating = 5
+			}
+			return strings.Repeat("★", rating) + strings.Repeat("☆", 5-rating)
+		},
+	}
+
+	tmpl, err := template.New("").Funcs(funcMap).ParseFS(assetFS, "templates/*.html")
 	if err != nil {
 		return nil, err
 	}
+	subCovers, err := fs.Sub(assetFS, "covers")
+	if err != nil {
+		return nil, err
+	}
+
 	return &Handler{
 		repo:      repo,
 		templates: tmpl,
+		coversFS:  http.StripPrefix("/covers/", http.FileServer(http.FS(subCovers))),
 	}, nil
 }
 
@@ -45,18 +78,25 @@ func NewHandler(repo store.BookRepository) (*Handler, error) {
 func (h *Handler) Router(cfg Config) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", h.handleHealth)
+	mux.Handle("GET /covers/", h.coversFS)
 
 	// HTML UI routes
 	mux.HandleFunc("GET /{$}", h.handleIndex)
 	mux.HandleFunc("POST /books", h.handleCreateForm)
 	mux.HandleFunc("GET /books/{id}", h.handleDetailPage)
 	mux.HandleFunc("POST /books/{id}/update", h.handleUpdateForm)
+	mux.HandleFunc("POST /books/{id}/delete", h.handleDeleteForm)
+	mux.HandleFunc("POST /books/{id}/progress", h.handleQuickProgress)
+	mux.HandleFunc("POST /demo/seed", h.handleDemoSeedForm)
 
 	// JSON API routes
 	mux.HandleFunc("GET /api/books", h.handleAPIList)
+	mux.HandleFunc("GET /api/books/export", h.handleAPIExport)
 	mux.HandleFunc("POST /api/books", h.handleAPICreate)
 	mux.HandleFunc("GET /api/books/{id}", h.handleAPIGet)
 	mux.HandleFunc("PATCH /api/books/{id}", h.handleAPIUpdate)
+	mux.HandleFunc("DELETE /api/books/{id}", h.handleAPIDelete)
+	mux.HandleFunc("POST /api/demo/seed", h.handleAPIDemoSeed)
 
 	if cfg.BasicAuthUser != "" && cfg.BasicAuthPass != "" {
 		return basicAuthMiddleware(cfg.BasicAuthUser, cfg.BasicAuthPass, mux)
@@ -88,14 +128,21 @@ type indexForm struct {
 	TotalPages  string
 	CurrentPage string
 	Status      string
+	Genre       string
+	Rating      string
+	CoverURL    string
 	Note        string
 }
 
 type indexViewData struct {
 	Books        []book.Book
+	Stats        book.Stats
 	StatusFilter string
+	SearchQuery  string
+	SortBy       string
 	Backend      string
 	Error        string
+	Notice       string
 	Form         indexForm
 }
 
@@ -121,16 +168,29 @@ func (h *Handler) handleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) handleIndex(w http.ResponseWriter, r *http.Request) {
-	statusFilter := strings.TrimSpace(r.URL.Query().Get("status"))
-	books, err := h.repo.List(r.Context(), statusFilter)
+	query := book.ListQuery{
+		Status: strings.TrimSpace(r.URL.Query().Get("status")),
+		Search: strings.TrimSpace(r.URL.Query().Get("q")),
+		Sort:   strings.TrimSpace(r.URL.Query().Get("sort")),
+	}
+
+	allBooks, err := h.repo.List(r.Context(), book.ListQuery{})
+	if err != nil {
+		http.Error(w, "failed to load library stats", http.StatusInternalServerError)
+		return
+	}
+	stats := book.ComputeStats(allBooks)
+
+	books, err := h.repo.List(r.Context(), query)
 	if err != nil {
 		var valErr *book.ValidationError
 		if errors.As(err, &valErr) {
 			h.renderIndex(w, http.StatusBadRequest, indexViewData{
-				StatusFilter: "",
-				Backend:      h.repo.BackendName(),
-				Error:        valErr.Error(),
-				Form:         defaultIndexForm(),
+				Books:   allBooks,
+				Stats:   stats,
+				Backend: h.repo.BackendName(),
+				Error:   valErr.Error(),
+				Form:    defaultIndexForm(),
 			})
 			return
 		}
@@ -140,10 +200,29 @@ func (h *Handler) handleIndex(w http.ResponseWriter, r *http.Request) {
 
 	h.renderIndex(w, http.StatusOK, indexViewData{
 		Books:        books,
-		StatusFilter: statusFilter,
+		Stats:        stats,
+		StatusFilter: query.Status,
+		SearchQuery:  query.Search,
+		SortBy:       query.Sort,
 		Backend:      h.repo.BackendName(),
+		Notice:       noticeMessage(r.URL.Query().Get("notice")),
 		Form:         defaultIndexForm(),
 	})
+}
+
+func noticeMessage(code string) string {
+	switch code {
+	case "deleted":
+		return "Книга удалена из журнала."
+	case "demo":
+		return "Демо-полка загружена! Можно редактировать прогресс, менять обложки или удалять книги."
+	case "demo_exists":
+		return "Демо-книги уже присутствуют на полке."
+	case "progress":
+		return "Прогресс чтения обновлён."
+	default:
+		return ""
+	}
 }
 
 func defaultIndexForm() indexForm {
@@ -151,6 +230,7 @@ func defaultIndexForm() indexForm {
 		TotalPages:  "300",
 		CurrentPage: "0",
 		Status:      string(book.StatusPlanned),
+		Rating:      "0",
 	}
 }
 
@@ -166,17 +246,22 @@ func (h *Handler) handleCreateForm(w http.ResponseWriter, r *http.Request) {
 		TotalPages:  r.FormValue("total_pages"),
 		CurrentPage: r.FormValue("current_page"),
 		Status:      r.FormValue("status"),
+		Genre:       r.FormValue("genre"),
+		Rating:      defaultIfEmpty(r.FormValue("rating"), "0"),
+		CoverURL:    r.FormValue("cover_url"),
 		Note:        r.FormValue("note"),
 	}
 
 	totalPages, errTotal := parseNonNegativeOrZero(form.TotalPages)
 	currentPage, errCurrent := parseNonNegativeOrZero(defaultIfEmpty(form.CurrentPage, "0"))
-	if errTotal != nil || errCurrent != nil {
-		books, _ := h.repo.List(r.Context(), "")
+	rating, errRating := parseNonNegativeOrZero(form.Rating)
+	if errTotal != nil || errCurrent != nil || errRating != nil {
+		allBooks, _ := h.repo.List(r.Context(), book.ListQuery{})
 		h.renderIndex(w, http.StatusBadRequest, indexViewData{
-			Books:   books,
+			Books:   allBooks,
+			Stats:   book.ComputeStats(allBooks),
 			Backend: h.repo.BackendName(),
-			Error:   "Количество страниц должно быть целым числом",
+			Error:   "Страницы и оценка должны быть целыми числами",
 			Form:    form,
 		})
 		return
@@ -188,17 +273,21 @@ func (h *Handler) handleCreateForm(w http.ResponseWriter, r *http.Request) {
 		TotalPages:  totalPages,
 		CurrentPage: currentPage,
 		Status:      book.Status(form.Status),
+		Genre:       form.Genre,
+		Rating:      rating,
+		CoverURL:    form.CoverURL,
 		Note:        form.Note,
 	})
 	if err != nil {
-		books, _ := h.repo.List(r.Context(), "")
+		allBooks, _ := h.repo.List(r.Context(), book.ListQuery{})
 		status := http.StatusInternalServerError
 		var valErr *book.ValidationError
 		if errors.As(err, &valErr) {
 			status = http.StatusBadRequest
 		}
 		h.renderIndex(w, status, indexViewData{
-			Books:   books,
+			Books:   allBooks,
+			Stats:   book.ComputeStats(allBooks),
 			Backend: h.repo.BackendName(),
 			Error:   err.Error(),
 			Form:    form,
@@ -254,18 +343,23 @@ func (h *Handler) handleUpdateForm(w http.ResponseWriter, r *http.Request) {
 	title := r.FormValue("title")
 	author := r.FormValue("author")
 	note := r.FormValue("note")
+	coverURL := r.FormValue("cover_url")
+	genre := r.FormValue("genre")
 	statusVal := book.Status(r.FormValue("status"))
 
 	totalPages, errTotal := strconv.Atoi(strings.TrimSpace(r.FormValue("total_pages")))
 	currentPage, errCurrent := strconv.Atoi(strings.TrimSpace(defaultIfEmpty(r.FormValue("current_page"), "0")))
-	if errTotal != nil || errCurrent != nil {
+	rating, errRating := strconv.Atoi(strings.TrimSpace(defaultIfEmpty(r.FormValue("rating"), "0")))
+	if errTotal != nil || errCurrent != nil || errRating != nil {
 		existing.Title = title
 		existing.Author = author
 		existing.Note = note
+		existing.CoverURL = coverURL
+		existing.Genre = genre
 		existing.Status = statusVal
 		h.renderDetail(w, http.StatusBadRequest, detailViewData{
 			Book:  existing,
-			Error: "Количество страниц должно быть целым числом",
+			Error: "Страницы и оценка должны быть целыми числами",
 		})
 		return
 	}
@@ -277,6 +371,9 @@ func (h *Handler) handleUpdateForm(w http.ResponseWriter, r *http.Request) {
 		CurrentPage: &currentPage,
 		Status:      &statusVal,
 		Note:        &note,
+		CoverURL:    &coverURL,
+		Rating:      &rating,
+		Genre:       &genre,
 	})
 	if err != nil {
 		existing.Title = title
@@ -285,6 +382,9 @@ func (h *Handler) handleUpdateForm(w http.ResponseWriter, r *http.Request) {
 		existing.CurrentPage = currentPage
 		existing.Status = statusVal
 		existing.Note = note
+		existing.CoverURL = coverURL
+		existing.Rating = rating
+		existing.Genre = genre
 
 		code := http.StatusInternalServerError
 		var valErr *book.ValidationError
@@ -301,14 +401,125 @@ func (h *Handler) handleUpdateForm(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/books/"+strconv.FormatInt(id, 10)+"?saved=1", http.StatusSeeOther)
 }
 
+func (h *Handler) handleDeleteForm(w http.ResponseWriter, r *http.Request) {
+	id, ok := parseIDParam(r.PathValue("id"))
+	if !ok {
+		http.Error(w, "invalid book id", http.StatusBadRequest)
+		return
+	}
+	if err := h.repo.Delete(r.Context(), id); err != nil {
+		if errors.Is(err, book.ErrNotFound) {
+			http.Error(w, "book not found", http.StatusNotFound)
+			return
+		}
+		http.Error(w, "failed to delete book", http.StatusInternalServerError)
+		return
+	}
+	http.Redirect(w, r, "/?notice=deleted", http.StatusSeeOther)
+}
+
+func (h *Handler) handleQuickProgress(w http.ResponseWriter, r *http.Request) {
+	id, ok := parseIDParam(r.PathValue("id"))
+	if !ok {
+		http.Error(w, "invalid book id", http.StatusBadRequest)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid form data", http.StatusBadRequest)
+		return
+	}
+
+	existing, err := h.repo.Get(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, book.ErrNotFound) {
+			http.Error(w, "book not found", http.StatusNotFound)
+			return
+		}
+		http.Error(w, "failed to load book", http.StatusInternalServerError)
+		return
+	}
+
+	newPage := existing.CurrentPage
+	newStatus := existing.Status
+
+	switch r.FormValue("action") {
+	case "finish":
+		newPage = existing.TotalPages
+		newStatus = book.StatusFinished
+	default:
+		delta, err := strconv.Atoi(strings.TrimSpace(defaultIfEmpty(r.FormValue("delta"), "10")))
+		if err != nil || delta <= 0 {
+			http.Error(w, "invalid progress delta", http.StatusBadRequest)
+			return
+		}
+		newPage += delta
+		if newPage >= existing.TotalPages {
+			newPage = existing.TotalPages
+			newStatus = book.StatusFinished
+		} else if newStatus == book.StatusPlanned {
+			newStatus = book.StatusReading
+		}
+	}
+
+	if _, err := h.repo.Update(r.Context(), id, book.UpdateInput{
+		CurrentPage: &newPage,
+		Status:      &newStatus,
+	}); err != nil {
+		http.Error(w, "failed to update progress", http.StatusInternalServerError)
+		return
+	}
+
+	redirectTarget := "/?notice=progress"
+	if back := r.FormValue("return_to"); strings.HasPrefix(back, "/") && !strings.HasPrefix(back, "//") {
+		if parsed, err := url.Parse(back); err == nil && parsed.Host == "" {
+			q := parsed.Query()
+			q.Set("notice", "progress")
+			parsed.RawQuery = q.Encode()
+			redirectTarget = parsed.String()
+		}
+	}
+	http.Redirect(w, r, redirectTarget, http.StatusSeeOther)
+}
+
+func (h *Handler) handleDemoSeedForm(w http.ResponseWriter, r *http.Request) {
+	added, err := store.SeedDemo(r.Context(), h.repo)
+	if err != nil {
+		http.Error(w, "failed to seed demo books", http.StatusInternalServerError)
+		return
+	}
+	if len(added) == 0 {
+		http.Redirect(w, r, "/?notice=demo_exists", http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, "/?notice=demo", http.StatusSeeOther)
+}
+
 func (h *Handler) handleAPIList(w http.ResponseWriter, r *http.Request) {
-	statusFilter := strings.TrimSpace(r.URL.Query().Get("status"))
-	books, err := h.repo.List(r.Context(), statusFilter)
+	query := book.ListQuery{
+		Status: strings.TrimSpace(r.URL.Query().Get("status")),
+		Search: strings.TrimSpace(r.URL.Query().Get("q")),
+		Sort:   strings.TrimSpace(r.URL.Query().Get("sort")),
+	}
+	books, err := h.repo.List(r.Context(), query)
 	if err != nil {
 		h.writeRepoError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, books)
+}
+
+func (h *Handler) handleAPIExport(w http.ResponseWriter, r *http.Request) {
+	books, err := h.repo.List(r.Context(), book.ListQuery{})
+	if err != nil {
+		h.writeRepoError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="reading-log-export.json"`)
+	w.WriteHeader(http.StatusOK)
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(books)
 }
 
 func (h *Handler) handleAPICreate(w http.ResponseWriter, r *http.Request) {
@@ -364,6 +575,31 @@ func (h *Handler) handleAPIUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, updated)
+}
+
+func (h *Handler) handleAPIDelete(w http.ResponseWriter, r *http.Request) {
+	id, ok := parseIDParam(r.PathValue("id"))
+	if !ok {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid book id"})
+		return
+	}
+	if err := h.repo.Delete(r.Context(), id); err != nil {
+		h.writeRepoError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) handleAPIDemoSeed(w http.ResponseWriter, r *http.Request) {
+	added, err := store.SeedDemo(r.Context(), h.repo)
+	if err != nil {
+		h.writeRepoError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"added": len(added),
+		"books": added,
+	})
 }
 
 func (h *Handler) writeRepoError(w http.ResponseWriter, err error) {

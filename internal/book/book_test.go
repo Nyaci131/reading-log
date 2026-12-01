@@ -11,6 +11,9 @@ func TestValidateCreate_SuccessAndDefaults(t *testing.T) {
 		Author:     "  Andrew Hunt  ",
 		TotalPages: 352,
 		Note:       "  classic  ",
+		CoverURL:   "  /covers/craft.svg  ",
+		Rating:     5,
+		Genre:      "  Разработка  ",
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -24,8 +27,8 @@ func TestValidateCreate_SuccessAndDefaults(t *testing.T) {
 	if got.Status != StatusPlanned {
 		t.Errorf("expected default status %q, got %q", StatusPlanned, got.Status)
 	}
-	if got.Note != "classic" {
-		t.Errorf("got note %q", got.Note)
+	if got.Note != "classic" || got.CoverURL != "/covers/craft.svg" || got.Rating != 5 || got.Genre != "Разработка" {
+		t.Errorf("unexpected normalized fields: %+v", got)
 	}
 }
 
@@ -58,6 +61,18 @@ func TestValidateCreate_Errors(t *testing.T) {
 			name: "invalid status",
 			in:   CreateInput{Title: "Title", Author: "Author", TotalPages: 100, Status: Status("archived")},
 		},
+		{
+			name: "unsafe cover_url scheme",
+			in:   CreateInput{Title: "Title", Author: "Author", TotalPages: 100, CoverURL: "javascript:alert(1)"},
+		},
+		{
+			name: "path traversal cover_url",
+			in:   CreateInput{Title: "Title", Author: "Author", TotalPages: 100, CoverURL: "/covers/../secret"},
+		},
+		{
+			name: "rating out of range",
+			in:   CreateInput{Title: "Title", Author: "Author", TotalPages: 100, Rating: 6},
+		},
 	}
 
 	for _, tc := range cases {
@@ -71,7 +86,7 @@ func TestValidateCreate_Errors(t *testing.T) {
 	}
 }
 
-func TestApplyUpdate(t *testing.T) {
+func TestApplyUpdateAndStats(t *testing.T) {
 	existing := Book{
 		ID:          1,
 		Title:       "Dune",
@@ -84,15 +99,21 @@ func TestApplyUpdate(t *testing.T) {
 	newPage := 200
 	newStatus := StatusReading
 	newNote := "Great world-building"
+	newCover := "https://example.com/dune.jpg"
+	newRating := 5
+	newGenre := "Фантастика"
 	updated, err := ApplyUpdate(existing, UpdateInput{
 		CurrentPage: &newPage,
 		Status:      &newStatus,
 		Note:        &newNote,
+		CoverURL:    &newCover,
+		Rating:      &newRating,
+		Genre:       &newGenre,
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if updated.CurrentPage != 200 || updated.Note != "Great world-building" {
+	if updated.CurrentPage != 200 || updated.CoverURL != newCover || updated.Rating != 5 || updated.Genre != newGenre {
 		t.Fatalf("unexpected updated book: %+v", updated)
 	}
 
@@ -101,5 +122,14 @@ func TestApplyUpdate(t *testing.T) {
 	var valErr *ValidationError
 	if !errors.As(err, &valErr) {
 		t.Fatalf("expected ValidationError when current_page > total_pages, got %v", err)
+	}
+
+	stats := ComputeStats([]Book{
+		updated,
+		{Status: StatusFinished, CurrentPage: 100, Rating: 3},
+		{Status: StatusPlanned, CurrentPage: 0, Rating: 0},
+	})
+	if stats.TotalBooks != 3 || stats.PagesRead != 300 || stats.RatedBooks != 2 || stats.AverageRating != "4.0" {
+		t.Fatalf("unexpected stats: %+v", stats)
 	}
 }
