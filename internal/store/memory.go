@@ -1,0 +1,113 @@
+package store
+
+import (
+	"context"
+	"sort"
+	"sync"
+	"time"
+
+	"reading-log/internal/book"
+)
+
+// MemoryStore is a thread-safe in-memory BookRepository used for local MVP runs and unit tests.
+type MemoryStore struct {
+	mu     sync.RWMutex
+	nextID int64
+	items  map[int64]book.Book
+}
+
+// NewMemoryStore creates an initialized MemoryStore.
+func NewMemoryStore() *MemoryStore {
+	return &MemoryStore{
+		nextID: 1,
+		items:  make(map[int64]book.Book),
+	}
+}
+
+func (m *MemoryStore) BackendName() string {
+	return "memory"
+}
+
+func (m *MemoryStore) Ping(ctx context.Context) error {
+	return nil
+}
+
+func (m *MemoryStore) List(ctx context.Context, statusFilter string) ([]book.Book, error) {
+	if statusFilter != "" && !book.IsValidStatus(book.Status(statusFilter)) {
+		return nil, &book.ValidationError{Field: "status", Message: "status filter must be planned, reading, or finished"}
+	}
+
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	out := make([]book.Book, 0, len(m.items))
+	for _, b := range m.items {
+		if statusFilter != "" && string(b.Status) != statusFilter {
+			continue
+		}
+		out = append(out, b)
+	}
+
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].UpdatedAt.Equal(out[j].UpdatedAt) {
+			return out[i].UpdatedAt.After(out[j].UpdatedAt)
+		}
+		return out[i].ID > out[j].ID
+	})
+	return out, nil
+}
+
+func (m *MemoryStore) Get(ctx context.Context, id int64) (book.Book, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	b, ok := m.items[id]
+	if !ok {
+		return book.Book{}, book.ErrNotFound
+	}
+	return b, nil
+}
+
+func (m *MemoryStore) Create(ctx context.Context, in book.CreateInput) (book.Book, error) {
+	valid, err := book.ValidateCreate(in)
+	if err != nil {
+		return book.Book{}, err
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	now := time.Now().UTC()
+	b := book.Book{
+		ID:          m.nextID,
+		Title:       valid.Title,
+		Author:      valid.Author,
+		TotalPages:  valid.TotalPages,
+		CurrentPage: valid.CurrentPage,
+		Status:      valid.Status,
+		Note:        valid.Note,
+		CreatedAt:   now,
+		UpdatedAt:   now,
+	}
+	m.items[b.ID] = b
+	m.nextID++
+	return b, nil
+}
+
+func (m *MemoryStore) Update(ctx context.Context, id int64, in book.UpdateInput) (book.Book, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	existing, ok := m.items[id]
+	if !ok {
+		return book.Book{}, book.ErrNotFound
+	}
+
+	updated, err := book.ApplyUpdate(existing, in)
+	if err != nil {
+		return book.Book{}, err
+	}
+	updated.UpdatedAt = time.Now().UTC()
+	m.items[id] = updated
+	return updated, nil
+}

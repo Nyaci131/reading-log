@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{.Book.Title}} — Журнал чтения книг</title>
+  <style>
+    :root {
+      --bg: #f6f7fb;
+      --card: #ffffff;
+      --text: #1b2230;
+      --muted: #5d677a;
+      --border: #dfe4ee;
+      --accent: #2c5ef0;
+      --accent-hover: #2149c2;
+      --danger-bg: #fdecec;
+      --danger-text: #a12020;
+      --ok-bg: #e7f6ec;
+      --ok-text: #1b6b37;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    .container {
+      max-width: 680px;
+      margin: 0 auto;
+      padding: 24px 16px 48px;
+    }
+    .back-link {
+      display: inline-block;
+      margin-bottom: 16px;
+      color: var(--accent);
+      text-decoration: none;
+      font-weight: 600;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.03);
+    }
+    h1 { margin: 0 0 4px; font-size: 1.5rem; }
+    .meta { color: var(--muted); font-size: 0.9rem; margin-bottom: 18px; }
+    label {
+      display: block;
+      font-size: 0.875rem;
+      font-weight: 600;
+      margin-bottom: 4px;
+    }
+    input, select, textarea {
+      width: 100%;
+      padding: 8px 10px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font: inherit;
+      margin-bottom: 12px;
+      background: #fff;
+    }
+    .row-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    button {
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      padding: 10px 16px;
+      border-radius: 8px;
+      font: inherit;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover { background: var(--accent-hover); }
+    .alert-error {
+      background: var(--danger-bg);
+      color: var(--danger-text);
+      padding: 10px 12px;
+      border-radius: 8px;
+      margin-bottom: 14px;
+      font-size: 0.9rem;
+    }
+    .alert-ok {
+      background: var(--ok-bg);
+      color: var(--ok-text);
+      padding: 10px 12px;
+      border-radius: 8px;
+      margin-bottom: 14px;
+      font-size: 0.9rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <a class="back-link" href="/">← К списку книг</a>
+    <div class="card">
+      <h1>{{.Book.Title}}</h1>
+      <div class="meta">
+        Автор: {{.Book.Author}} · ID #{{.Book.ID}} ·
+        Прогресс: {{.Book.CurrentPage}} / {{.Book.TotalPages}} ({{.Book.ProgressPercent}}%) ·
+        Обновлено: {{.Book.UpdatedAt.Format "2006-01-02 15:04:05"}} UTC
+      </div>
+
+      {{if .Error}}
+        <div class="alert-error">{{.Error}}</div>
+      {{end}}
+      {{if .Saved}}
+        <div class="alert-ok">Изменения сохранены.</div>
+      {{end}}
+
+      <form method="POST" action="/books/{{.Book.ID}}/update">
+        <label for="title">Название *</label>
+        <input id="title" name="title" type="text" required maxlength="200" value="{{.Book.Title}}">
+
+        <label for="author">Автор *</label>
+        <input id="author" name="author" type="text" required maxlength="120" value="{{.Book.Author}}">
+
+        <div class="row-2">
+          <div>
+            <label for="total_pages">Всего страниц *</label>
+            <input id="total_pages" name="total_pages" type="number" min="1" max="50000" required value="{{.Book.TotalPages}}">
+          </div>
+          <div>
+            <label for="current_page">Текущая страница</label>
+            <input id="current_page" name="current_page" type="number" min="0" value="{{.Book.CurrentPage}}">
+          </div>
+        </div>
+
+        <label for="status">Статус</label>
+        <select id="status" name="status">
+          <option value="planned" {{if eq .Book.Status "planned"}}selected{{end}}>В планах (planned)</option>
+          <option value="reading" {{if eq .Book.Status "reading"}}selected{{end}}>Читаю (reading)</option>
+          <option value="finished" {{if eq .Book.Status "finished"}}selected{{end}}>Прочитано (finished)</option>
+        </select>
+
+        <label for="note">Заметка</label>
+        <textarea id="note" name="note" rows="4" maxlength="2000">{{.Book.Note}}</textarea>
+
+        <button type="submit">Обновить запись</button>
+      </form>
+    </div>
+  </div>
+</body>
+</html>
