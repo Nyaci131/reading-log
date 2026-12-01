@@ -208,6 +208,14 @@ func TestUIFlows_CreateViewUpdateAndValidation(t *testing.T) {
 		t.Fatalf("expected detail page to render book, got %d", recDetail.Code)
 	}
 
+	// Index page renders the book and supports status filtering
+	reqIndex := httptest.NewRequest(http.MethodGet, "/?status=reading", nil)
+	recIndex := httptest.NewRecorder()
+	router.ServeHTTP(recIndex, reqIndex)
+	if recIndex.Code != http.StatusOK || !strings.Contains(recIndex.Body.String(), "Clean Architecture") {
+		t.Fatalf("expected index page with status=reading to render book, got %d", recIndex.Code)
+	}
+
 	// Update form modifies book
 	updateForm := url.Values{
 		"title":        {"Clean Architecture"},
