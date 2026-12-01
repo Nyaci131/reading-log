@@ -1,0 +1,18 @@
+# Binaries & build artifacts
+reading-log.exe
+reading-log
+/bin/
+/dist/
+*.test
+*.out
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# IDE / OS
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
