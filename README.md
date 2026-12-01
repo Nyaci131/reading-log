@@ -76,8 +76,8 @@ curl.exe -i -X POST http://localhost:8080/api/books `
 1. Перед `git push` проверьте отсутствие секретов в рабочем каталоге и истории:
    - `.env` и `.cursor/mcp.json` не отслеживаются Git (`.gitignore`).
    - В репозитории нет реальных паролей, токенов или DSN (только плейсхолдеры `CHANGE_ME` / `REPLACE_PASSWORD`).
-2. Для деплоя на Render (или Railway / Fly.io):
-   - Используйте `Dockerfile` (и `render.yaml` для Render Blueprint).
+2. Для деплоя на Render (пошаговая инструкция — [`docs/RENDER_DEPLOY.md`](docs/RENDER_DEPLOY.md)):
+   - Используйте `Dockerfile` и `render.yaml` (Render Blueprint автоматически создаёт Web Service + бесплатную PostgreSQL БД).
    - Подключите управляемую учебную PostgreSQL БД через переменную `DATABASE_URL`.
    - Задайте `BASIC_AUTH_USER` и `BASIC_AUTH_PASS` (или ограничьте доступ средствами хостинга/IP allowlist), чтобы закрыть неавторизованный доступ к UI и `/api/*` (эндпоинт `/healthz` остаётся открытым для health-check).
    - Для проверки защищённого приложения используйте:

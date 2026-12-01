@@ -3,10 +3,12 @@ services:
     name: reading-log
     runtime: docker
     plan: free
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
     healthCheckPath: /healthz
     envVars:
       - key: PORT
-        value: "8080"
+        value: "10000"
       - key: DATABASE_URL
         fromDatabase:
           name: reading-log-db
@@ -19,3 +21,5 @@ services:
 databases:
   - name: reading-log-db
     plan: free
+    databaseName: reading_log
+    user: reading_app

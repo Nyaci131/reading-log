@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -24,21 +25,21 @@ func main() {
 		port = "8080"
 	}
 
+	cfg := web.Config{
+		BasicAuthUser: os.Getenv("BASIC_AUTH_USER"),
+		BasicAuthPass: os.Getenv("BASIC_AUTH_PASS"),
+	}
+	if (cfg.BasicAuthUser == "") != (cfg.BasicAuthPass == "") {
+		log.Fatal("both BASIC_AUTH_USER and BASIC_AUTH_PASS must be set together")
+	}
+
 	var repo store.BookRepository
 	dsn := os.Getenv("DATABASE_URL")
 	if dsn != "" {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		pg, err := store.NewPostgresStore(ctx, dsn)
+		pg, err := connectAndMigrate(dsn)
 		if err != nil {
-			cancel()
-			log.Fatalf("connect postgres: %v", err)
+			log.Fatalf("%v", err)
 		}
-		if err := pg.Migrate(ctx); err != nil {
-			cancel()
-			_ = pg.Close()
-			log.Fatalf("run migrations: %v", err)
-		}
-		cancel()
 		defer func() { _ = pg.Close() }()
 		repo = pg
 		log.Printf("migrations applied successfully")
@@ -55,11 +56,6 @@ func main() {
 	handler, err := web.NewHandler(repo)
 	if err != nil {
 		log.Fatalf("init web handler: %v", err)
-	}
-
-	cfg := web.Config{
-		BasicAuthUser: os.Getenv("BASIC_AUTH_USER"),
-		BasicAuthPass: os.Getenv("BASIC_AUTH_PASS"),
 	}
 
 	srv := &http.Server{
@@ -84,4 +80,30 @@ func main() {
 	if err := srv.Shutdown(ctx); err != nil {
 		log.Printf("graceful shutdown error: %v", err)
 	}
+}
+
+func connectAndMigrate(dsn string) (*store.PostgresStore, error) {
+	const maxAttempts = 6
+	var lastErr error
+
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		pg, err := store.NewPostgresStore(ctx, dsn)
+		if err == nil {
+			err = pg.Migrate(ctx)
+			cancel()
+			if err == nil {
+				return pg, nil
+			}
+			_ = pg.Close()
+			return nil, fmt.Errorf("run migrations: %w", err)
+		}
+		cancel()
+		lastErr = err
+		if attempt < maxAttempts {
+			log.Printf("postgres not ready (attempt %d/%d): %v; retrying in 2s", attempt, maxAttempts, err)
+			time.Sleep(2 * time.Second)
+		}
+	}
+	return nil, fmt.Errorf("connect postgres after %d attempts: %w", maxAttempts, lastErr)
 }
