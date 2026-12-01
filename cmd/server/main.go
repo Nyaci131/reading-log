@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"log"
 	"net/http"
 	"os"
@@ -15,12 +16,41 @@ import (
 )
 
 func main() {
+	migrateOnly := flag.Bool("migrate-only", false, "run database migrations and exit")
+	flag.Parse()
+
 	port := os.Getenv("PORT")
 	if port == "" {
 		port = "8080"
 	}
 
-	repo := store.NewMemoryStore()
+	var repo store.BookRepository
+	dsn := os.Getenv("DATABASE_URL")
+	if dsn != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		pg, err := store.NewPostgresStore(ctx, dsn)
+		if err != nil {
+			cancel()
+			log.Fatalf("connect postgres: %v", err)
+		}
+		if err := pg.Migrate(ctx); err != nil {
+			cancel()
+			_ = pg.Close()
+			log.Fatalf("run migrations: %v", err)
+		}
+		cancel()
+		defer func() { _ = pg.Close() }()
+		repo = pg
+		log.Printf("migrations applied successfully")
+		if *migrateOnly {
+			return
+		}
+	} else {
+		if *migrateOnly {
+			log.Fatal("DATABASE_URL is required for -migrate-only")
+		}
+		repo = store.NewMemoryStore()
+	}
 
 	handler, err := web.NewHandler(repo)
 	if err != nil {
